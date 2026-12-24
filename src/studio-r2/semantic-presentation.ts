@@ -3,6 +3,7 @@ import type { GridPosition, Vec3 } from "../model.js";
 import type { FreedomRealizationPlan } from "../studio-recovery/realize.js";
 import type { FreedomSourceV0, GridFace } from "../studio-recovery/source.js";
 import { shouldDiscloseBearingOpportunity } from "./actionability-disclosure.js";
+import { seenWidth } from "./seen.js";
 import { focalLength } from "./tuning.js";
 import { R2WorldCanvas } from "./world.js";
 
@@ -159,7 +160,7 @@ function project(canvas: HTMLCanvasElement, camera: CameraState, point: Vec3): S
   if (depth <= 0.05) return null;
   const focal = focalLength(rect.height);
   return {
-    x: rect.width / 2 + (dot(relative, basis.right) / depth) * focal,
+    x: seenWidth(rect.width) / 2 + (dot(relative, basis.right) / depth) * focal,
     y: rect.height / 2 - (dot(relative, basis.up) / depth) * focal,
     depth,
   };

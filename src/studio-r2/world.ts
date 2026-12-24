@@ -8,6 +8,7 @@ import {
   localWakeNeedsRefresh,
   shouldDiscloseBearingOpportunity,
 } from "./actionability-disclosure.js";
+import { seenWidth } from "./seen.js";
 import { blockPaint, focalLength, tuning } from "./tuning.js";
 
 export interface R2MatterHit {
@@ -406,7 +407,7 @@ export class R2WorldCanvas {
     if (depth <= 0.05) return null;
     const focal = focalLength(rect.height);
     return {
-      x: rect.width / 2 + (dot(relative, basis.right) / depth) * focal,
+      x: seenWidth(rect.width) / 2 + (dot(relative, basis.right) / depth) * focal,
       y: rect.height / 2 - (dot(relative, basis.up) / depth) * focal,
       depth,
     };
@@ -770,7 +771,10 @@ export class R2WorldCanvas {
     context.save();
     context.font = "11px ui-monospace, SFMono-Regular, Menlo, monospace";
     context.fillStyle = "rgba(190,207,213,0.5)";
-    context.textAlign = "right";
+    // Where the window is narrow, the bottom belongs to the receipt and the runtime buttons.
+    const width = seenWidth(rect.width);
+    const narrow = width <= 960;
+    context.textAlign = narrow ? "left" : "right";
     const text = this.#runtimePlan === null
       ? "LMB build · drag extrude · B bearing · T torque · Alt exact delete"
       : this.#handActive
@@ -778,7 +782,7 @@ export class R2WorldCanvas {
         : this.#handReady
           ? "LMB grab · MMB orbit · Shift+MMB pan · wheel zoom"
           : "MMB orbit · Shift+MMB pan · wheel zoom";
-    context.fillText(text, rect.width - 14, rect.height - 14);
+    context.fillText(text, narrow ? 18 : width - 14, narrow ? 82 : rect.height - 14);
     context.restore();
   }
 }

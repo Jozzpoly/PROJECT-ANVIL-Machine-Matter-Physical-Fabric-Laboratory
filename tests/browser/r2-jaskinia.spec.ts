@@ -79,3 +79,38 @@ test("Jaskinia's sliders move the running world and outlive Restart, STOP and Ne
   }
   expect(pageErrors).toEqual([]);
 });
+
+test("a panel laid over the picture hides no button and a click still lands", async ({ page }) => {
+  const frame = await inJaskinia(page);
+  const studio = frame.locator(".r2-studio");
+  const canvas = frame.locator("canvas[data-r2-world]");
+  const cover = (prawo: number): Promise<void> => page.evaluate((px) => {
+    document.querySelector("iframe")?.contentWindow?.postMessage({ jaskinia: 1, type: "zakryte", prawo: px, lewo: 0, gora: 0, dol: 0 }, "*");
+  }, prawo);
+
+  await cover(560);
+  await expect.poll(async () => (await studio.boundingBox())?.width).toBe(1440 - 560);
+  expect((await canvas.boundingBox())?.width).toBe(1440);
+  // Only the window around it may say so.
+  await frame.evaluate(() => new Promise<void>((heard) => {
+    window.addEventListener("message", () => setTimeout(heard, 0), { once: true });
+    window.postMessage({ jaskinia: 1, type: "zakryte", prawo: 700 }, "*");
+  }));
+  expect((await studio.boundingBox())?.width).toBe(1440 - 560);
+
+  // The seam between the last two starter cells, seen from the middle of what is left of the picture.
+  await canvas.press("b");
+  await page.mouse.click(470, 435);
+  await expect(studio).toHaveAttribute("data-bearings", "1");
+  await frame.getByRole("button", { name: "RUN", exact: true }).click();
+  await expect(studio).toHaveAttribute("data-runtime", "running");
+  const boxes = await frame.locator(".r2-island:visible").evaluateAll((islands) => islands.map((island) => island.getBoundingClientRect().toJSON() as DOMRect));
+  for (const [index, box] of boxes.entries()) {
+    expect(box.right).toBeLessThanOrEqual(1440 - 560);
+    for (const other of boxes.slice(index + 1)) {
+      expect(box.left < other.right && other.left < box.right && box.top < other.bottom && other.top < box.bottom).toBe(false);
+    }
+  }
+  await cover(0);
+  await expect.poll(async () => (await studio.boundingBox())?.width).toBe(1440);
+});

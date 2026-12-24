@@ -2,6 +2,7 @@ import "./bearing-demo.css";
 import "./bearing-owner-language.css";
 import "./cut-owner-gate.css";
 import "./rebind-demo.css";
+import { listenForCover } from "./studio-r2/seen.js";
 
 const params = new URLSearchParams(window.location.search);
 const experiment = params.get("experiment");
@@ -9,6 +10,7 @@ const studio = params.get("studio");
 const activeRoot = studio === null && experiment === null;
 
 if (studio === "1" || activeRoot) {
+  listenForCover(); // before the studio itself: the word can come as soon as the page has loaded
   void (async () => {
     const presentation = await import("./studio-r2/semantic-presentation.js");
     presentation.installSemanticPresentation();
