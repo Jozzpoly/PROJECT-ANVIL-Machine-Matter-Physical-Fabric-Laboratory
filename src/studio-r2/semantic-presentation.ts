@@ -3,6 +3,8 @@ import type { GridPosition, Vec3 } from "../model.js";
 import type { FreedomRealizationPlan } from "../studio-recovery/realize.js";
 import type { FreedomSourceV0, GridFace } from "../studio-recovery/source.js";
 import { shouldDiscloseBearingOpportunity } from "./actionability-disclosure.js";
+import { seenWidth } from "./seen.js";
+import { focalLength } from "./tuning.js";
 import { R2WorldCanvas } from "./world.js";
 
 interface ScreenPoint {
@@ -156,9 +158,9 @@ function project(canvas: HTMLCanvasElement, camera: CameraState, point: Vec3): S
   const relative = subtract(point, basis.position);
   const depth = dot(relative, basis.forward);
   if (depth <= 0.05) return null;
-  const focal = rect.height / (2 * Math.tan((Math.PI / 3.2) / 2));
+  const focal = focalLength(rect.height);
   return {
-    x: rect.width / 2 + (dot(relative, basis.right) / depth) * focal,
+    x: seenWidth(rect.width) / 2 + (dot(relative, basis.right) / depth) * focal,
     y: rect.height / 2 - (dot(relative, basis.up) / depth) * focal,
     depth,
   };
@@ -564,6 +566,13 @@ export function installSemanticPresentation(): void {
     const camera = stateFor(this).camera;
     camera.distance = Math.max(1.6, Math.min(28, camera.distance * Math.exp(deltaY * 0.0012)));
     originalZoom.call(this, deltaY);
+  };
+
+  const originalAim = R2WorldCanvas.prototype.aim;
+  R2WorldCanvas.prototype.aim = function aimWithPresentation(this: R2WorldCanvas, point: Vec3, pull: number): void {
+    const camera = stateFor(this).camera;
+    camera.target = add(camera.target, scale(subtract(point, camera.target), pull));
+    originalAim.call(this, point, pull);
   };
 
   const originalFocusSource = R2WorldCanvas.prototype.focusSource;

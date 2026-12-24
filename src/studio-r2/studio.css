@@ -9,9 +9,11 @@
 html, body, #app { width: 100%; height: 100%; margin: 0; overflow: hidden; }
 button, input, select { font: inherit; }
 
+/* the islands live in the part of the picture that is seen (seen.ts); the world goes on under the panel */
 .r2-studio {
   position: relative;
-  width: 100%;
+  margin-right: var(--r2-covered, 0px);
+  container-type: inline-size;
   height: 100%;
   min-height: 420px;
   background: #080b0d;
@@ -21,7 +23,7 @@ button, input, select { font: inherit; }
 .r2-world {
   position: absolute;
   inset: 0;
-  width: 100%;
+  width: calc(100% + var(--r2-covered, 0px));
   height: 100%;
   display: block;
   outline: none;
@@ -46,7 +48,7 @@ button, input, select { font: inherit; }
 .r2-context {
   right: 14px;
   top: 14px;
-  width: min(310px, calc(100vw - 28px));
+  width: min(310px, calc(100% - 28px));
   max-height: calc(100vh - 110px);
   overflow: auto;
   padding: 10px;
@@ -56,7 +58,7 @@ button, input, select { font: inherit; }
 .r2-receipt {
   left: 14px;
   bottom: 14px;
-  max-width: min(520px, calc(100vw - 28px));
+  max-width: min(520px, calc(100% - 28px));
   padding: 8px 10px;
   font: 11px/1.45 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   color: rgba(204, 218, 223, .72);
@@ -72,7 +74,7 @@ button, input, select { font: inherit; }
   border-radius: 7px;
   min-height: 30px;
 }
-.r2-studio button { padding: 5px 9px; cursor: pointer; }
+.r2-studio button { padding: 5px 9px; cursor: pointer; white-space: nowrap; }
 .r2-studio button:hover { background: rgba(47, 60, 65, 0.9); border-color: rgba(193, 218, 226, .28); }
 .r2-studio button:focus-visible, .r2-studio input:focus-visible, .r2-studio select:focus-visible { outline: 2px solid rgba(83, 207, 199, .5); outline-offset: 1px; }
 .r2-studio input { width: 84px; padding: 4px 7px; }
@@ -99,9 +101,15 @@ button, input, select { font: inherit; }
 .r2-studio[data-intent^="rebind"] .r2-world,
 .r2-studio[data-intent^="retarget"] .r2-world { cursor: crosshair; }
 
-@media (max-width: 720px) {
-  .r2-workspace { max-width: calc(100vw - 28px); flex-wrap: wrap; }
-  .r2-runtime { top: auto; bottom: 14px; }
+/* here the runtime buttons in the middle would lie on the workspace ones */
+@container (max-width: 960px) {
+  .r2-runtime { left: auto; right: 14px; transform: none; }
+  .r2-context { top: 76px; }
+}
+
+@container (max-width: 720px) {
+  .r2-workspace { max-width: calc(100% - 28px); flex-wrap: wrap; }
+  .r2-runtime { left: 50%; right: auto; transform: translateX(-50%); top: auto; bottom: 14px; }
   .r2-receipt { bottom: 64px; }
   .r2-context { top: 92px; }
 }
