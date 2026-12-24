@@ -33,7 +33,7 @@ const FACE_OFFSETS: Readonly<Record<GridFace, GridPosition>> = Object.freeze({
   "z+": { x: 0, y: 0, z: 1 },
 });
 
-const DEFAULT_MATERIAL: MaterialDefinition = Object.freeze({
+export const DEFAULT_MATERIAL: MaterialDefinition = Object.freeze({
   id: "studio:alloy",
   densityKgM3: 780,
   friction: 0.45,

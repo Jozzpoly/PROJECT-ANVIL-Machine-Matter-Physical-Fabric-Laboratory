@@ -9,6 +9,7 @@ import {
   createFreedomStarterSource,
   type FreedomSnapshot,
 } from "../studio-recovery/source.js";
+import { connectJaskinia, runtimeTuning, tuning } from "./tuning.js";
 import { createWER1StudyInitialSource } from "./wer1-study-fixture.js";
 import { R2WorldCanvas, type R2InterfaceHit, type R2MatterHit, type R2MeaningHit } from "./world.js";
 
@@ -317,7 +318,7 @@ async function startRuntime(): Promise<void> {
   syncShell();
   const startSnapshot = workspace.snapshot();
   try {
-    const next = await FreedomRuntimeSession.create(startSnapshot.source, startSnapshot.generation);
+    const next = await FreedomRuntimeSession.create(startSnapshot.source, startSnapshot.generation, runtimeTuning());
     if (workspace.snapshot().generation !== startSnapshot.generation) {
       next.dispose();
       throw new Error("Authored source changed while runtime was starting");
@@ -379,7 +380,7 @@ function applyInterfaceIntent(hit: R2InterfaceHit): void {
     return;
   }
   if (intent.kind === "torque") {
-    workspace.addTorquePatch(hit.endpointA, 20);
+    workspace.addTorquePatch(hit.endpointA, tuning.newTorque);
     setIntent({ kind: "neutral" });
     selectedMeaning = null;
     selectedInterface = hit;
@@ -459,7 +460,7 @@ function exactDeleteMeaning(hit: R2MeaningHit): void {
 canvas.addEventListener("contextmenu", (event) => event.preventDefault());
 canvas.addEventListener("wheel", (event) => {
   event.preventDefault();
-  world.zoom(event.deltaY);
+  world.zoom(event.deltaY * tuning.zoomSpeed);
   emitInput("zoom");
 }, { passive: false });
 
@@ -529,7 +530,7 @@ canvas.addEventListener("pointermove", (event) => {
     const dy = event.clientY - active.y;
     active.x = event.clientX;
     active.y = event.clientY;
-    if (active.pan) world.pan(dx, dy); else world.orbit(dx, dy);
+    if (active.pan) world.pan(dx, dy); else world.orbit(dx * tuning.orbitSpeed, dy * tuning.orbitSpeed);
     return;
   }
   if (active?.kind === "build" && active.pointerId === event.pointerId) {
@@ -659,9 +660,10 @@ window.addEventListener("keydown", (event) => {
   }
   if (event.key.toLowerCase() === "f") { world.focusSource(); emitInput("focus"); return; }
   if (runtime === null && (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "z") {
-    event.preventDefault();
     const changed = event.shiftKey ? workspace.redo() : workspace.undo();
-    if (changed) afterAuthoredAction(event.shiftKey ? "redo" : "undo");
+    if (!changed) return; // nothing left to step back here: in Jaskinia the same key then steps back a slider
+    event.preventDefault();
+    afterAuthoredAction(event.shiftKey ? "redo" : "undo");
   }
 });
 
@@ -672,14 +674,19 @@ function animate(now: number): void {
   if (active !== null) {
     const elapsed = Math.min(0.1, Math.max(0, (now - lastFrameTime) / 1000));
     lastFrameTime = now;
-    accumulator += elapsed;
+    // Slower than life takes shorter steps, so motion stays smooth; faster takes more of the same steps.
+    const pace = Math.max(1, tuning.time);
+    const dt = Math.min(1, tuning.time) / 60;
+    accumulator += elapsed * pace;
     let steps = 0;
     try {
-      while (accumulator >= 1 / 60 && steps < 4) {
-        active.step(1);
+      active.setTuning(runtimeTuning());
+      while (accumulator >= 1 / 60 && steps < 4 * pace) {
+        if (dt > 0) active.step(1, dt);
         accumulator -= 1 / 60;
         steps += 1;
       }
+      if (pace > 1) accumulator = Math.min(accumulator, 1 / 60); // a machine too slow for this pace owes no steps later
       world.setRuntime(active.plan, active.frame().bodies);
       shell.dataset.hand = active.handActive ? "active" : "ready";
     } catch (error: unknown) {
@@ -694,6 +701,26 @@ function animate(now: number): void {
   requestAnimationFrame(animate);
 }
 
+/** What Jaskinia can draw live: the fastest part of the running mechanism. */
+function liveSignals(): Readonly<Record<string, number>> | null {
+  if (runtime === null) return null;
+  const bodies = runtime.frame().bodies;
+  const fastest = (pick: (body: (typeof bodies)[number]) => Vec3): number => Math.max(0, ...bodies.map((body) => Math.hypot(pick(body).x, pick(body).y, pick(body).z)));
+  return {
+    "obroty na minutę": Math.round((fastest((body) => body.angularVelocity) * 30) / Math.PI),
+    "prędkość m/s": Math.round(fastest((body) => body.linearVelocity) * 10) / 10,
+  };
+}
+
+/** Windows compared side by side in Jaskinia start together, and with the drives on, because at rest they all look the same. */
+async function startTogether(): Promise<void> {
+  if (runtime === null) await startRuntime();
+  else await restartRuntime();
+  runtime?.setForcesEnabled(true);
+  syncShell();
+}
+
 refreshAuthoring("R2 · Owner Authority core active");
 world.focusSource();
 requestAnimationFrame(animate);
+if (initialStudySource === null) connectJaskinia(liveSignals, () => void startTogether());

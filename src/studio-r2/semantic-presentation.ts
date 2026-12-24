@@ -3,6 +3,7 @@ import type { GridPosition, Vec3 } from "../model.js";
 import type { FreedomRealizationPlan } from "../studio-recovery/realize.js";
 import type { FreedomSourceV0, GridFace } from "../studio-recovery/source.js";
 import { shouldDiscloseBearingOpportunity } from "./actionability-disclosure.js";
+import { focalLength } from "./tuning.js";
 import { R2WorldCanvas } from "./world.js";
 
 interface ScreenPoint {
@@ -156,7 +157,7 @@ function project(canvas: HTMLCanvasElement, camera: CameraState, point: Vec3): S
   const relative = subtract(point, basis.position);
   const depth = dot(relative, basis.forward);
   if (depth <= 0.05) return null;
-  const focal = rect.height / (2 * Math.tan((Math.PI / 3.2) / 2));
+  const focal = focalLength(rect.height);
   return {
     x: rect.width / 2 + (dot(relative, basis.right) / depth) * focal,
     y: rect.height / 2 - (dot(relative, basis.up) / depth) * focal,

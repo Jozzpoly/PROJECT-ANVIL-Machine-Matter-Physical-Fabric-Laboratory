@@ -8,6 +8,7 @@ import {
   localWakeNeedsRefresh,
   shouldDiscloseBearingOpportunity,
 } from "./actionability-disclosure.js";
+import { blockPaint, focalLength, tuning } from "./tuning.js";
 
 export interface R2MatterHit {
   readonly kind: "matter";
@@ -174,11 +175,12 @@ function pointInPolygon(x: number, y: number, polygon: readonly ScreenPoint[]): 
   return inside;
 }
 
-function rgba(hex: string, alpha: number): string {
+function rgba(hex: string, alpha: number, shade = 1): string {
   const match = /^#([0-9a-f]{6})$/iu.exec(hex);
   if (match === null) return `rgba(145,170,190,${alpha})`;
   const value = Number.parseInt(match[1] ?? "91aabe", 16);
-  return `rgba(${(value >> 16) & 255},${(value >> 8) & 255},${value & 255},${alpha})`;
+  const [r, g, b] = [(value >> 16) & 255, (value >> 8) & 255, value & 255].map((channel) => Math.round(channel * shade));
+  return `rgba(${r},${g},${b},${alpha})`;
 }
 
 function sameEndpoint(a: BearingEndpoint, b: BearingEndpoint): boolean {
@@ -353,7 +355,7 @@ export class R2WorldCanvas {
     const rect = this.#canvas.getBoundingClientRect();
     const basis = this.#cameraBasis();
     const depth = Math.max(0.05, dot(subtract(anchorWorld, basis.position), basis.forward));
-    const focal = rect.height / (2 * Math.tan((Math.PI / 3.2) / 2));
+    const focal = focalLength(rect.height);
     return add(scale(basis.right, (deltaX * depth) / focal), scale(basis.up, (-deltaY * depth) / focal));
   }
 
@@ -361,7 +363,7 @@ export class R2WorldCanvas {
     const rect = this.#canvas.getBoundingClientRect();
     const context = this.#context;
     context.clearRect(0, 0, rect.width, rect.height);
-    context.fillStyle = "#080b0d";
+    context.fillStyle = tuning.background;
     context.fillRect(0, 0, rect.width, rect.height);
     this.#drawGround();
     this.#matterHits = [];
@@ -402,7 +404,7 @@ export class R2WorldCanvas {
     const relative = subtract(point, basis.position);
     const depth = dot(relative, basis.forward);
     if (depth <= 0.05) return null;
-    const focal = rect.height / (2 * Math.tan((Math.PI / 3.2) / 2));
+    const focal = focalLength(rect.height);
     return {
       x: rect.width / 2 + (dot(relative, basis.right) / depth) * focal,
       y: rect.height / 2 - (dot(relative, basis.up) / depth) * focal,
@@ -413,7 +415,7 @@ export class R2WorldCanvas {
   #drawGround(): void {
     const context = this.#context;
     context.save();
-    context.strokeStyle = "rgba(137,151,158,0.08)";
+    context.strokeStyle = `rgba(137,151,158,${tuning.grid / 100})`;
     context.lineWidth = 1;
     for (let value = -10; value <= 10; value += 1) {
       for (const [a, b] of [
@@ -523,7 +525,8 @@ export class R2WorldCanvas {
       context.beginPath(); context.moveTo(first.x, first.y);
       for (const point of entry.points.slice(1)) context.lineTo(point.x, point.y);
       context.closePath();
-      context.fillStyle = hovered ? "rgba(184,216,229,0.58)" : rgba(entry.face.color, 0.22 + entry.brightness * 0.22);
+      const paint = blockPaint(entry.face.color, entry.brightness);
+      context.fillStyle = hovered ? "rgba(184,216,229,0.58)" : rgba(paint.color, paint.alpha, paint.shade);
       context.fill();
       context.strokeStyle = hovered ? "rgba(224,245,255,0.92)" : "rgba(185,205,214,0.24)";
       context.lineWidth = hovered ? 1.6 : 0.8;

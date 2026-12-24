@@ -1,5 +1,5 @@
 import Box3DFactory from "box3d.js/inline";
-import type { Box3DModule, b3BodyId, b3JointId, b3WorldId } from "box3d.js";
+import type { Box3DModule, b3BodyId, b3JointId, b3ShapeId, b3WorldId } from "box3d.js";
 import { jointFrameForAxis, type BearingRuntimeSnapshot } from "../experiments/anvil-02-bearing.js";
 import { addVec3, magnitudeVec3, subtractVec3 } from "../foundation/spatial.js";
 import type { MaterialDefinition, RigidBodyPlan, Vec3 } from "../model.js";
@@ -10,17 +10,58 @@ import {
   type FreedomRealizationPlan,
 } from "./realize.js";
 import {
+  DEFAULT_RUNTIME_HAND_TUNING,
   createRuntimeHandGrab,
   runtimeHandAnchorWorld,
   runtimeHandForceWorld,
   updateRuntimeHandTarget,
   type RuntimeHandGrab,
+  type RuntimeHandTuning,
 } from "./hand.js";
 import type { FreedomSourceV0 } from "./source.js";
 
 const ZERO: Vec3 = Object.freeze({ x: 0, y: 0, z: 0 });
 const FIXED_DT = 1 / 60;
 const SUBSTEPS = 4;
+
+// The floor stands where the Studio draws its grid. Numbers of the grounded runtime slice (PR #45).
+const FLOOR_TOP_Y_M = -0.26;
+const FLOOR_HALF_HEIGHT_M = 0.5;
+const FLOOR_HALF_EXTENT_M = 10;
+const FLOOR_FRICTION = 0.8;
+
+/**
+ * How the laboratory around the mechanism behaves while it runs. This is not authored source and never reaches it.
+ * The default is exactly the runtime that R1 and R2 were qualified with.
+ */
+export interface FreedomRuntimeTuning {
+  readonly gravityMps2: number;
+  readonly floor: boolean;
+  readonly linearDampingPerS: number;
+  readonly angularDampingPerS: number;
+  readonly densityScale: number;
+  readonly frictionScale: number;
+  readonly restitution: number;
+  readonly torqueScale: number;
+  readonly hand: RuntimeHandTuning;
+}
+
+export const DEFAULT_FREEDOM_RUNTIME_TUNING: FreedomRuntimeTuning = Object.freeze({
+  gravityMps2: 0,
+  floor: false,
+  linearDampingPerS: 0,
+  angularDampingPerS: 0,
+  densityScale: 1,
+  frictionScale: 1,
+  restitution: 0,
+  torqueScale: 1,
+  hand: DEFAULT_RUNTIME_HAND_TUNING,
+});
+
+interface RuntimeShape {
+  readonly shapeId: b3ShapeId;
+  readonly material: MaterialDefinition;
+}
 
 export interface FreedomRuntimeReceipt {
   readonly engineVersion: string;
@@ -90,7 +131,10 @@ export class FreedomRuntimeSession {
   readonly #worldId: b3WorldId;
   readonly #bodyIds: Map<string, b3BodyId>;
   readonly #jointIds: readonly b3JointId[];
+  readonly #shapes: readonly RuntimeShape[];
   readonly #receipt: FreedomRuntimeReceipt;
+  #tuning = DEFAULT_FREEDOM_RUNTIME_TUNING;
+  #floorId: b3BodyId | null = null;
   #forcesEnabled = false;
   #handGrab: RuntimeHandGrab | null = null;
   #disposed = false;
@@ -102,6 +146,7 @@ export class FreedomRuntimeSession {
     worldId: b3WorldId,
     bodyIds: Map<string, b3BodyId>,
     jointIds: readonly b3JointId[],
+    shapes: readonly RuntimeShape[],
     receipt: FreedomRuntimeReceipt,
   ) {
     this.#sourceGeneration = sourceGeneration;
@@ -110,10 +155,15 @@ export class FreedomRuntimeSession {
     this.#worldId = worldId;
     this.#bodyIds = bodyIds;
     this.#jointIds = jointIds;
+    this.#shapes = shapes;
     this.#receipt = receipt;
   }
 
-  static async create(source: FreedomSourceV0, sourceGeneration: number): Promise<FreedomRuntimeSession> {
+  static async create(
+    source: FreedomSourceV0,
+    sourceGeneration: number,
+    tuning = DEFAULT_FREEDOM_RUNTIME_TUNING,
+  ): Promise<FreedomRuntimeSession> {
     const plan = realizeFreedomSource(source);
     const b3 = await Box3DFactory();
     const version = b3.b3GetVersion();
@@ -128,6 +178,7 @@ export class FreedomRuntimeSession {
     const worldId = b3.b3CreateWorld(worldDef);
     const bodyIds = new Map<string, b3BodyId>();
     const jointIds: b3JointId[] = [];
+    const shapes: RuntimeShape[] = [];
 
     try {
       for (const body of plan.physicalPlan.bodies) {
@@ -140,7 +191,7 @@ export class FreedomRuntimeSession {
         bodyDef.isAwake = true;
         const bodyId = b3.b3CreateBody(worldId, bodyDef);
         bodyIds.set(body.id, bodyId);
-        FreedomRuntimeSession.#addBodyShapes(b3, bodyId, body, materialById);
+        shapes.push(...FreedomRuntimeSession.#addBodyShapes(b3, bodyId, body, materialById));
       }
 
       for (const relation of plan.bearings) {
@@ -163,13 +214,14 @@ export class FreedomRuntimeSession {
       }
 
       const counters = b3.b3World_GetCounters(worldId);
-      return new FreedomRuntimeSession(
+      const session = new FreedomRuntimeSession(
         sourceGeneration,
         plan,
         b3,
         worldId,
         bodyIds,
         jointIds,
+        shapes,
         {
           engineVersion: `${version.major}.${version.minor}.${version.revision}`,
           quality: plan.quality,
@@ -179,6 +231,8 @@ export class FreedomRuntimeSession {
           diagnostics: plan.diagnostics.map((entry) => ({ ...entry })),
         },
       );
+      session.setTuning(tuning);
+      return session;
     } catch (error: unknown) {
       if (b3.b3World_IsValid(worldId)) b3.b3DestroyWorld(worldId);
       throw error;
@@ -190,7 +244,8 @@ export class FreedomRuntimeSession {
     bodyId: b3BodyId,
     body: RigidBodyPlan,
     materialById: ReadonlyMap<string, MaterialDefinition>,
-  ): void {
+  ): RuntimeShape[] {
+    const shapes: RuntimeShape[] = [];
     for (let index = 0; index < body.colliders.length; index += 1) {
       const collider = body.colliders[index];
       if (collider === undefined) continue;
@@ -202,11 +257,12 @@ export class FreedomRuntimeSession {
       shapeDef.density = material.densityKgM3;
       shapeDef.baseMaterial.friction = material.friction;
       try {
-        b3.b3CreateHullShape(bodyId, shapeDef, hull);
+        shapes.push({ shapeId: b3.b3CreateHullShape(bodyId, shapeDef, hull), material });
       } finally {
         (hull as unknown as { delete?: () => void }).delete?.();
       }
     }
+    return shapes;
   }
 
   get sourceGeneration(): number {
@@ -237,6 +293,41 @@ export class FreedomRuntimeSession {
   setForcesEnabled(enabled: boolean): void {
     this.#assertActive();
     this.#forcesEnabled = enabled;
+  }
+
+  /** Retunes the live world in place: pose, motion, joints and the Hand stay. Only what differs reaches the solver. */
+  setTuning(next: FreedomRuntimeTuning): void {
+    this.#assertActive();
+    const b3 = this.#b3;
+    const now = this.#tuning;
+    if (next.gravityMps2 !== now.gravityMps2) b3.b3World_SetGravity(this.#worldId, { x: 0, y: -next.gravityMps2, z: 0 });
+    if (next.floor !== now.floor) this.#setFloor(next.floor);
+    const reweigh = next.densityScale !== now.densityScale;
+    for (const { shapeId, material } of this.#shapes) {
+      if (reweigh) b3.b3Shape_SetDensity(shapeId, material.densityKgM3 * next.densityScale, false);
+      if (next.frictionScale !== now.frictionScale) b3.b3Shape_SetFriction(shapeId, material.friction * next.frictionScale);
+      if (next.restitution !== now.restitution) b3.b3Shape_SetRestitution(shapeId, next.restitution);
+    }
+    for (const bodyId of this.#bodyIds.values()) {
+      if (reweigh) b3.b3Body_ApplyMassFromShapes(bodyId);
+      if (next.linearDampingPerS !== now.linearDampingPerS) b3.b3Body_SetLinearDamping(bodyId, next.linearDampingPerS);
+      if (next.angularDampingPerS !== now.angularDampingPerS) b3.b3Body_SetAngularDamping(bodyId, next.angularDampingPerS);
+    }
+    this.#tuning = next;
+  }
+
+  #setFloor(present: boolean): void {
+    const b3 = this.#b3;
+    if (this.#floorId !== null) b3.b3DestroyBody(this.#floorId);
+    this.#floorId = null;
+    if (!present) return;
+    const bodyDef = b3.b3DefaultBodyDef();
+    bodyDef.position = { x: 0, y: FLOOR_TOP_Y_M - FLOOR_HALF_HEIGHT_M, z: 0 };
+    const floorId = b3.b3CreateBody(this.#worldId, bodyDef);
+    const shapeDef = b3.b3DefaultShapeDef();
+    shapeDef.baseMaterial.friction = FLOOR_FRICTION;
+    b3.b3CreateBoxShape(floorId, shapeDef, FLOOR_HALF_EXTENT_M, FLOOR_HALF_HEIGHT_M, FLOOR_HALF_EXTENT_M);
+    this.#floorId = floorId;
   }
 
   beginHandGrab(planBodyId: string, worldPoint: Vec3): void {
@@ -271,25 +362,27 @@ export class FreedomRuntimeSession {
     return this.#handGrab === null ? null : { ...this.#handGrab.targetWorld };
   }
 
-  step(stepCount = 1): FreedomRuntimeFrame {
+  /** `dt` shorter than the fixed step is slow motion that stays smooth. */
+  step(stepCount = 1, dt = FIXED_DT): FreedomRuntimeFrame {
     this.#assertActive();
     if (!Number.isInteger(stepCount) || stepCount < 0) throw new Error("Freedom runtime stepCount must be a non-negative integer");
 
     for (let index = 0; index < stepCount; index += 1) {
       if (this.#forcesEnabled) this.#applyTorques();
       this.#applyRuntimeHand();
-      this.#b3.b3World_Step(this.#worldId, FIXED_DT, SUBSTEPS);
+      this.#b3.b3World_Step(this.#worldId, dt, SUBSTEPS);
     }
     return this.frame();
   }
 
   #applyTorques(): void {
+    const power = this.#tuning.torqueScale;
     for (const torque of this.#plan.torques) {
       const bodyA = this.#bodyIds.get(torque.bodyAId);
       const bodyB = this.#bodyIds.get(torque.bodyBId);
       if (bodyA === undefined || bodyB === undefined) throw new Error(`Torque ${torque.sourcePatchId} lost runtime body`);
-      this.#b3.b3Body_ApplyTorque(bodyA, { ...torque.torqueAWorld }, true);
-      this.#b3.b3Body_ApplyTorque(bodyB, { ...torque.torqueBWorld }, true);
+      this.#b3.b3Body_ApplyTorque(bodyA, scale(torque.torqueAWorld, power), true);
+      this.#b3.b3Body_ApplyTorque(bodyB, scale(torque.torqueBWorld, power), true);
     }
   }
 
@@ -300,7 +393,7 @@ export class FreedomRuntimeSession {
     const bodyId = this.#bodyIds.get(grab.planBodyId);
     if (snapshot === undefined || bodyId === undefined) throw new Error(`Runtime Hand lost grabbed body ${grab.planBodyId}`);
     const anchorWorld = runtimeHandAnchorWorld(grab, snapshot);
-    const forceWorld = runtimeHandForceWorld(grab, snapshot);
+    const forceWorld = runtimeHandForceWorld(grab, snapshot, this.#tuning.hand);
     this.#b3.b3Body_ApplyForce(bodyId, forceWorld, anchorWorld, true);
   }
 
