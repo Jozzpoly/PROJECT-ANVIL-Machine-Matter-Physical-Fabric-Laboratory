@@ -207,6 +207,23 @@ function syncShell(): void {
   syncTelemetry();
 }
 
+function middleOf(bodies: readonly { readonly at: Vec3; readonly massKg: number }[]): Vec3 {
+  const sum = { x: 0, y: 0, z: 0, massKg: 0 };
+  for (const { at, massKg } of bodies) {
+    sum.x += at.x * massKg;
+    sum.y += at.y * massKg;
+    sum.z += at.z * massKg;
+    sum.massKg += massKg;
+  }
+  const total = sum.massKg || 1;
+  return { x: sum.x / total, y: sum.y / total, z: sum.z / total };
+}
+
+/** A camera that went after the running mechanism comes back to the authored one. */
+function returnCamera(): void {
+  if (tuning.follow > 0) world.aim(middleOf(evidence.physicalPlan.bodies.map((body) => ({ at: body.centerOfMassWorld, massKg: body.massKg }))), 1);
+}
+
 function refreshAuthoring(extra?: string): void {
   snapshot = workspace.snapshot();
   evidence = realizeFreedomSource(snapshot.source);
@@ -350,6 +367,7 @@ function stopRuntime(reason = "STOP · authored source preserved"): void {
     pointer = null;
     world.clearRuntime();
     world.setPreviewCells([]);
+    returnCamera();
     refreshAuthoring(reason);
     emitInput("stop");
   }
@@ -365,6 +383,7 @@ async function restartRuntime(): Promise<void> {
     active.dispose();
     runtime = null;
     world.clearRuntime();
+    returnCamera();
   }
   await startRuntime();
 }
@@ -687,7 +706,9 @@ function animate(now: number): void {
         steps += 1;
       }
       if (pace > 1) accumulator = Math.min(accumulator, 1 / 60); // a machine too slow for this pace owes no steps later
-      world.setRuntime(active.plan, active.frame().bodies);
+      const bodies = active.frame().bodies;
+      world.setRuntime(active.plan, bodies);
+      if (tuning.follow > 0) world.aim(middleOf(bodies.map((body) => ({ at: body.position, massKg: body.massKg }))), 1 - (1 - tuning.follow) ** (elapsed * 60));
       shell.dataset.hand = active.handActive ? "active" : "ready";
     } catch (error: unknown) {
       const message = error instanceof Error ? error.message : String(error);

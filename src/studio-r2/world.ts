@@ -281,6 +281,11 @@ export class R2WorldCanvas {
     this.draw();
   }
 
+  /** Draws the camera's aim towards a point. The angle and the distance the Owner chose stay. */
+  aim(point: Vec3, pull: number): void {
+    this.#camera.target = add(this.#camera.target, scale(subtract(point, this.#camera.target), pull));
+  }
+
   focusSource(): void {
     const source = this.#source;
     if (source === null || source.matter.cells.length === 0) {

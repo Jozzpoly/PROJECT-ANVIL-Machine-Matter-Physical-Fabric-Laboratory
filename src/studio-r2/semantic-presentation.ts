@@ -568,6 +568,13 @@ export function installSemanticPresentation(): void {
     originalZoom.call(this, deltaY);
   };
 
+  const originalAim = R2WorldCanvas.prototype.aim;
+  R2WorldCanvas.prototype.aim = function aimWithPresentation(this: R2WorldCanvas, point: Vec3, pull: number): void {
+    const camera = stateFor(this).camera;
+    camera.target = add(camera.target, scale(subtract(point, camera.target), pull));
+    originalAim.call(this, point, pull);
+  };
+
   const originalFocusSource = R2WorldCanvas.prototype.focusSource;
   R2WorldCanvas.prototype.focusSource = function focusSourceWithPresentation(this: R2WorldCanvas): void {
     const state = stateFor(this);

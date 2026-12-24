@@ -23,6 +23,7 @@ export const tuning = {
   handStrength: DEFAULT_RUNTIME_HAND_TUNING.maxAccelerationMps2,
   handSpeed: DEFAULT_RUNTIME_HAND_TUNING.angularFrequencyRadps,
   handDamping: DEFAULT_RUNTIME_HAND_TUNING.dampingRatio,
+  follow: 0,
   fieldOfView: 56.25,
   orbitSpeed: 1,
   zoomSpeed: 1,
@@ -79,6 +80,7 @@ const HARD: Readonly<Partial<Record<Key, readonly [number, number]>>> = {
   handStrength: [0.1, MOST],
   handSpeed: [0.1, MOST],
   handDamping: [0, MOST],
+  follow: [0, 1],
   fieldOfView: [1, 170],
   grid: [0, 100],
 };
@@ -118,6 +120,7 @@ const PANEL: Readonly<Record<string, readonly [string, Partial<Record<Key, Dial>
     handDamping: { nazwa: "Ręka: od gumki do miodu", od: 0, do: 3, krok: 0.05, poza: true },
   }],
   view: ["Obraz", {
+    follow: { nazwa: "Kamera idzie za maszyną", od: 0, do: 1, krok: 0.05 },
     fieldOfView: { nazwa: "Kąt widzenia", od: 10, do: 140, krok: 0.25, jedn: "°" },
     orbitSpeed: { nazwa: "Czułość obracania", od: 0.1, do: 5, krok: 0.05, jedn: "×", poza: true },
     zoomSpeed: { nazwa: "Czułość kółka", od: 0.1, do: 5, krok: 0.05, jedn: "×", poza: true },
